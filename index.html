@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HDR Editor</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="9" width="16" height="16" rx="3" fill="#3a3f48"/><rect x="8" y="7" width="16" height="16" rx="3" fill="#6b5a35"/><rect x="13" y="5" width="16" height="16" rx="3" fill="#f5a524"/></svg>
+      <div>
+        <strong>HDR Editor</strong>
+        <span>Bracketed photos in, listing-ready images out</span>
+      </div>
+    </div>
+    <div class="actions">
+      <label class="btn">
+        <input id="fileInput" type="file" accept="image/*" multiple hidden>
+        Add photos
+      </label>
+      <button id="sampleBtn" class="btn ghost">Try sample brackets</button>
+      <button id="processAllBtn" class="btn" disabled>Process all</button>
+      <button id="exportAllBtn" class="btn primary" disabled>Download all (.zip)</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="shots">
+      <div class="shots-head">
+        <h2>Shots <span id="shotCount" class="count">0</span></h2>
+        <label class="inline">
+          Brackets per shot
+          <select id="groupMode">
+            <option value="auto">Auto</option>
+            <option value="1">1 (single)</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="7">7</option>
+          </select>
+        </label>
+      </div>
+      <ul id="shotList" class="shot-list"></ul>
+      <button id="clearBtn" class="btn ghost small" hidden>Clear all</button>
+    </aside>
+
+    <section class="stage" id="stage">
+      <div id="empty" class="empty">
+        <div class="drop">
+          <div class="drop-icon">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 31V13m0 0-7 7m7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 30v5a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3v-5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+          </div>
+          <h1>Drop your bracketed photos</h1>
+          <p>Upload every exposure from a shoot at once. Brackets are grouped into shots automatically, then merged, colour-corrected and straightened.</p>
+          <div class="drop-actions">
+            <label class="btn primary">
+              <input id="fileInput2" type="file" accept="image/*" multiple hidden>
+              Choose photos
+            </label>
+            <button id="sampleBtn2" class="btn ghost">Try sample brackets</button>
+          </div>
+          <ol class="steps">
+            <li><b>1</b><span><strong>Upload</strong> 1–9 exposures per shot (JPEG, PNG, WebP or HEIC where the browser supports it)</span></li>
+            <li><b>2</b><span><strong>Auto edit</strong> HDR merge, window pull, white balance, vertical correction, optional sky replacement</span></li>
+            <li><b>3</b><span><strong>Fine-tune & download</strong> per shot or as one zip</span></li>
+          </ol>
+          <p class="privacy">Everything runs locally in your browser. Your photos are never uploaded anywhere.</p>
+        </div>
+      </div>
+
+      <div id="viewer" class="viewer" hidden>
+        <div class="viewer-bar">
+          <div class="title">
+            <strong id="viewerTitle"></strong>
+            <span id="viewerMeta"></span>
+          </div>
+          <div class="seg" role="tablist" aria-label="Compare mode">
+            <button data-mode="split" class="on">Split</button>
+            <button data-mode="before">Before</button>
+            <button data-mode="after">After</button>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <div class="frame" id="frame">
+            <canvas id="beforeCanvas"></canvas>
+            <canvas id="afterCanvas"></canvas>
+            <div class="divider" id="divider"><span></span></div>
+            <div class="tag left">Before</div>
+            <div class="tag right">After</div>
+          </div>
+          <div class="busy" id="busy" hidden>
+            <div class="spinner"></div>
+            <div id="busyText">Processing…</div>
+            <div class="bar"><i id="busyBar"></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <div class="panel-empty" id="panelEmpty">Select a shot to edit it.</div>
+      <div id="controls" hidden>
+        <section>
+          <h3>Auto edits</h3>
+          <label class="toggle"><input type="checkbox" data-key="autoWB"><span></span>White balance</label>
+          <label class="toggle"><input type="checkbox" data-key="autoTone"><span></span>Auto tone</label>
+          <label class="toggle"><input type="checkbox" data-key="straighten"><span></span>Straighten verticals <em id="vertInfo"></em></label>
+          <label class="toggle"><input type="checkbox" data-key="sky"><span></span>Replace sky <em id="skyInfo"></em></label>
+          <div class="sky-styles" id="skyStyles">
+            <button data-sky="clear" title="Clear blue"><i style="background:linear-gradient(#265cc2,#a8cff5)"></i>Clear</button>
+            <button data-sky="clouds" title="Blue with clouds"><i style="background:radial-gradient(circle at 30% 60%,#fff 0 18%,transparent 19%),radial-gradient(circle at 65% 45%,#fff 0 16%,transparent 17%),linear-gradient(#2b66cc,#b3d4f5)"></i>Clouds</button>
+            <button data-sky="golden" title="Golden hour"><i style="background:linear-gradient(#33478f,#ed9a73 60%,#ffd494)"></i>Golden</button>
+            <button data-sky="dusk" title="Dusk"><i style="background:linear-gradient(#0f1a4d,#54458c 60%,#f28c59)"></i>Dusk</button>
+          </div>
+        </section>
+        <section>
+          <h3>Adjust</h3>
+          <div id="sliders"></div>
+        </section>
+        <section>
+          <h3>Merge</h3>
+          <div id="mergeSliders"></div>
+          <label class="toggle"><input type="checkbox" id="alignToggle"><span></span>Align handheld brackets</label>
+          <label class="inline row">
+            Output size
+            <select id="sizeSelect">
+              <option value="1600">1600 px</option>
+              <option value="2048">2048 px</option>
+              <option value="3072">3072 px</option>
+              <option value="4096">4096 px</option>
+            </select>
+          </label>
+          <button id="remergeBtn" class="btn small" disabled>Re-merge shot</button>
+        </section>
+        <section class="panel-actions">
+          <button id="resetBtn" class="btn ghost small">Reset</button>
+          <button id="applyAllBtn" class="btn ghost small">Apply to all shots</button>
+          <button id="exportBtn" class="btn primary">Download JPEG</button>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <div id="dropOverlay" class="drop-overlay" hidden><div>Drop photos to add them</div></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
