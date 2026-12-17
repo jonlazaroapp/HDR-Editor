@@ -208,3 +208,38 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
   .panel { border-left: 0; border-top: 1px solid var(--line); }
   .topbar { flex-wrap: wrap; }
 }
+
+/* ---------- Describe an edit / presets ---------- */
+.ask { display: flex; gap: 6px; }
+.ask input, .field input, .field select {
+  flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); font-size: 13px;
+}
+.ask input:focus, .field input:focus { border-color: #4a525e; outline: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button {
+  border: 1px solid var(--line); background: var(--panel-2); border-radius: 99px; padding: 3px 10px; font-size: 12px; cursor: pointer; color: var(--muted);
+}
+.chips button:hover { color: var(--text); border-color: #3a414b; }
+.chips button.on { border-color: var(--accent); color: var(--text); }
+.chips button .x { margin-left: 6px; opacity: 0.6; }
+.chips button .x:hover { opacity: 1; color: var(--danger); }
+.ask-result { font-size: 12.5px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.ask-result b { color: var(--text); font-weight: 600; }
+.ask-result .miss { color: #e9b26b; margin-top: 4px; }
+
+/* ---------- Delivery modal ---------- */
+.modal {
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); padding: 0; width: min(560px, 92vw);
+  box-shadow: 0 20px 60px #000a;
+}
+.modal::backdrop { background: #0009; }
+.modal form { padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; }
+.modal h2 { margin: 0; font-size: 18px; }
+.modal .sub { margin: -6px 0 4px; color: var(--muted); font-size: 13px; }
+.field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); }
+.field output { color: var(--text); }
+.field select { flex: none; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.grid2.off { opacity: 0.45; pointer-events: none; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+@media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }

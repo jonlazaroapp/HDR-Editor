@@ -1,5 +1,6 @@
 import { readExif, groupItems, makeZip, download } from './util.js';
 import { DEFAULT_SETTINGS } from './finish.js';
+import { interpret, PRESETS, presetValues, lookOf } from './commands.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -13,6 +14,7 @@ const SLIDERS = [
   { key: 'tint', label: 'Tint', min: -1, max: 1, step: 0.01 },
   { key: 'saturation', label: 'Saturation', min: -1, max: 1, step: 0.01 },
   { key: 'vibrance', label: 'Vibrance', min: -1, max: 1, step: 0.01 },
+  { key: 'greenGrass', label: 'Green grass', min: 0, max: 1, step: 0.01 },
   { key: 'sharpen', label: 'Sharpen', min: 0, max: 1, step: 0.01 },
 ];
 const MERGE_SLIDERS = [
@@ -20,6 +22,25 @@ const MERGE_SLIDERS = [
   { key: 'detail', label: 'Detail', min: 0.3, max: 2, step: 0.05 },
 ];
 const DEFAULT_MERGE = { windowPull: 0.6, detail: 1, align: true, maxSize: 2048 };
+
+// ---------- Local storage (styles, delivery) ----------
+
+function load(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch (_) { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* storage unavailable */ }
+}
+let userPresets = load('hdr.presets', []);
+let defaultPresetId = load('hdr.defaultPreset', 'natural');
+const DEFAULT_DELIVERY = { prefix: '', maxEdge: 0, quality: 0.92, watermark: '', watermarkPos: 'br', gallery: false, galleryTitle: '', galleryBy: '' };
+let delivery = { ...DEFAULT_DELIVERY, ...load('hdr.delivery', {}) };
+
+function allPresets() { return [...PRESETS, ...userPresets]; }
+function startSettings() {
+  const p = allPresets().find((x) => x.id === defaultPresetId) || PRESETS[0];
+  return { ...DEFAULT_SETTINGS, ...presetValues(p, DEFAULT_SETTINGS) };
+}
 
 const state = {
   items: [],
@@ -80,7 +101,7 @@ function regroup() {
       status: 'queued',
       progress: 0,
       stage: '',
-      settings: { ...DEFAULT_SETTINGS },
+      settings: startSettings(),
       merge: { ...DEFAULT_MERGE },
       fusedMerge: null,
       auto: null,
@@ -205,7 +226,7 @@ async function exportGroup(g) {
   if (g.status !== 'ready') await processGroup(g);
   if (g.status !== 'ready') throw new Error(g.error || 'not processed');
   const reqId = ++reqSeq;
-  const res = await call({ type: 'render', id: g.id, settings: { ...g.settings }, full: true, reqId });
+  const res = await call({ type: 'render', id: g.id, settings: { ...g.settings }, full: true, reqId, delivery: { ...delivery } });
   return res.blob;
 }
 
@@ -257,6 +278,7 @@ function select(g) {
   $('#panelEmpty').hidden = true;
   $('#controls').hidden = false;
   $('#viewerTitle').textContent = g.name;
+  $('#askResult').hidden = true;
   refreshViewer();
   syncControls();
   if (g.status === 'error') processGroup(g);
@@ -404,10 +426,13 @@ function syncControls() {
     const deg = (Math.atan(g.auto.rot) * 180) / Math.PI;
     $('#vertInfo').textContent = g.auto.lines > 40 ? `${deg >= 0 ? '' : '−'}${Math.abs(deg).toFixed(1)}° · keystone ${Math.round(Math.abs(g.auto.keystone) * 100)}%` : 'no lines found';
     $('#skyInfo').textContent = g.auto.hasSky ? 'sky found' : 'no sky found';
+    $('#twiInfo').textContent = g.auto.hasSky ? (g.auto.windows ? `${g.auto.windows} window${g.auto.windows > 1 ? 's' : ''} to light` : 'exterior') : 'interior';
   } else {
     $('#vertInfo').textContent = '';
     $('#skyInfo').textContent = '';
+    $('#twiInfo').textContent = '';
   }
+  renderPresets();
   updateRemerge();
 }
 
@@ -483,7 +508,7 @@ $('#exportBtn').addEventListener('click', async () => {
   btn.textContent = 'Preparing…';
   try {
     const blob = await exportGroup(g);
-    download(blob, `${g.name}_hdr.jpg`);
+    download(blob, fileName(g, state.groups.indexOf(g)));
   } catch (err) {
     toast('Export failed: ' + err.message);
   } finally {
@@ -491,7 +516,12 @@ $('#exportBtn').addEventListener('click', async () => {
     btn.textContent = 'Download JPEG';
   }
 });
-$('#exportAllBtn').addEventListener('click', async () => {
+function fileName(g, i) {
+  const slug = delivery.prefix.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return slug ? `${slug}_${String(i + 1).padStart(2, '0')}.jpg` : `${g.name}_hdr.jpg`;
+}
+
+async function exportAll() {
   const btn = $('#exportAllBtn');
   btn.disabled = true;
   const entries = [];
@@ -502,19 +532,178 @@ $('#exportAllBtn').addEventListener('click', async () => {
       btn.textContent = `Exporting ${i + 1}/${state.groups.length}…`;
       try {
         const blob = await exportGroup(g);
-        let name = `${g.name}_hdr.jpg`;
-        for (let k = 2; used.has(name); k++) name = `${g.name}_hdr_${k}.jpg`;
+        let name = fileName(g, i);
+        for (let k = 2; used.has(name); k++) name = name.replace(/(_\d+)?\.jpg$/, `_${k}.jpg`);
         used.add(name);
         entries.push({ name, blob });
       } catch (err) {
         toast(`Skipped “${g.name}”: ${err.message}`);
       }
     }
-    if (entries.length) download(await makeZip(entries), 'hdr-edits.zip');
+    if (entries.length) {
+      if (delivery.gallery) entries.push({ name: 'index.html', blob: new Blob([galleryHtml(entries.map((e) => e.name))], { type: 'text/html' }) });
+      const zipName = (delivery.prefix.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'hdr-edits') + '.zip';
+      download(await makeZip(entries), zipName);
+    }
   } finally {
     btn.textContent = 'Download all (.zip)';
     updateTopButtons();
   }
+}
+
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+function galleryHtml(names) {
+  const title = esc(delivery.galleryTitle || 'Property photos');
+  const by = delivery.galleryBy ? `<p>Photography by ${esc(delivery.galleryBy)}</p>` : '';
+  const items = names.map((n, i) => `<a href="${esc(n)}" data-i="${i}"><img src="${esc(n)}" alt="Photo ${i + 1}" loading="lazy"></a>`).join('');
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<style>body{margin:0;background:#111;color:#eee;font:16px/1.5 system-ui,sans-serif}header{padding:32px 24px 16px;max-width:1400px;margin:auto}h1{margin:0;font-size:32px}header p{margin:4px 0 0;color:#aaa}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;padding:16px 24px 40px;max-width:1400px;margin:auto}main img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block;border-radius:6px}
+#lb{position:fixed;inset:0;background:#000e;display:none;align-items:center;justify-content:center}#lb.on{display:flex}#lb img{max-width:94vw;max-height:88vh}#lb button{position:absolute;top:50%;background:#0008;color:#fff;border:0;font-size:32px;width:52px;height:52px;border-radius:50%;cursor:pointer}#prev{left:16px}#next{right:16px}#close{top:16px!important;right:16px}
+footer{text-align:center;color:#777;font-size:13px;padding-bottom:24px}</style></head><body>
+<header><h1>${title}</h1>${by}<p>${names.length} photos · click a photo to enlarge, right-click to save</p></header><main>${items}</main>
+<div id="lb"><img alt=""><button id="prev" aria-label="Previous">‹</button><button id="next" aria-label="Next">›</button><button id="close" aria-label="Close">×</button></div>
+<script>{const a=[...document.querySelectorAll('main a')],lb=document.getElementById('lb'),im=lb.querySelector('img');let i=0;const show=n=>{i=(n+a.length)%a.length;im.src=a[i].href;lb.classList.add('on')};
+a.forEach((x,k)=>x.addEventListener('click',e=>{e.preventDefault();show(k)}));document.getElementById('prev').onclick=()=>show(i-1);document.getElementById('next').onclick=()=>show(i+1);
+document.getElementById('close').onclick=()=>lb.classList.remove('on');addEventListener('keydown',e=>{if(!lb.classList.contains('on'))return;if(e.key==='ArrowLeft')show(i-1);if(e.key==='ArrowRight')show(i+1);if(e.key==='Escape')lb.classList.remove('on')})}</script></body></html>`;
+}
+
+// ---------- Delivery dialog ----------
+
+function openDelivery(zip) {
+  $('#dPrefix').value = delivery.prefix;
+  $('#dSize').value = String(delivery.maxEdge);
+  $('#dQuality').value = delivery.quality;
+  $('#dQualityOut').textContent = Math.round(delivery.quality * 100);
+  $('#dWatermark').value = delivery.watermark;
+  $('#dWatermarkPos').value = delivery.watermarkPos;
+  $('#dGallery').checked = delivery.gallery;
+  $('#dGalleryTitle').value = delivery.galleryTitle;
+  $('#dGalleryBy').value = delivery.galleryBy;
+  $('#galleryFields').classList.toggle('off', !delivery.gallery);
+  $('#dZipBtn').hidden = !zip || !state.groups.length;
+  $('#deliveryModal').showModal();
+}
+function readDelivery() {
+  delivery = {
+    prefix: $('#dPrefix').value, maxEdge: +$('#dSize').value, quality: +$('#dQuality').value,
+    watermark: $('#dWatermark').value.trim(), watermarkPos: $('#dWatermarkPos').value,
+    gallery: $('#dGallery').checked, galleryTitle: $('#dGalleryTitle').value.trim(), galleryBy: $('#dGalleryBy').value.trim(),
+  };
+  save('hdr.delivery', delivery);
+}
+$('#dQuality').addEventListener('input', (e) => { $('#dQualityOut').textContent = Math.round(e.target.value * 100); });
+$('#dGallery').addEventListener('change', (e) => $('#galleryFields').classList.toggle('off', !e.target.checked));
+$('#deliveryModal').addEventListener('close', () => {
+  readDelivery();
+  if ($('#deliveryModal').returnValue === 'zip') exportAll();
+});
+$('#exportAllBtn').addEventListener('click', () => openDelivery(true));
+$('#deliveryBtn').addEventListener('click', () => openDelivery(false));
+
+// ---------- Describe an edit ----------
+
+async function applyRequest(text) {
+  const g = state.selected;
+  if (!g || !text.trim()) return;
+  const r = interpret(text, g.settings, g.merge, DEFAULT_SETTINGS, allPresets());
+  g.settings = r.settings;
+  const mergeChanged = JSON.stringify(r.merge) !== JSON.stringify(g.merge);
+  g.merge = r.merge;
+  const box = $('#askResult');
+  box.hidden = false;
+  box.innerHTML = '';
+  if (r.changes.length) {
+    const d = document.createElement('div');
+    d.innerHTML = '<b>Done:</b> ';
+    d.append(r.changes.join(' · '));
+    box.append(d);
+  }
+  if (r.unknown.length) {
+    const d = document.createElement('div');
+    d.className = 'miss';
+    d.textContent = `Not sure how to do “${r.unknown.join('”, “')}”. Try words like brighter, warmer, more contrast, lift shadows, blue sky, twilight, greener grass, straighten.`;
+    box.append(d);
+  }
+  syncControls();
+  if (mergeChanged && g.status === 'ready') { g.status = 'queued'; processGroup(g); }
+  else changed();
+}
+$('#askForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  applyRequest($('#askInput').value);
+  $('#askInput').select();
+});
+for (const b of $$('#askChips button')) b.addEventListener('click', () => applyRequest(b.textContent));
+
+// ---------- Styles (presets) ----------
+
+function renderPresets() {
+  const g = state.selected;
+  const list = $('#presetList');
+  list.innerHTML = '';
+  const cur = g ? JSON.stringify(lookOf(g.settings)) : '';
+  for (const p of allPresets()) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = p.name;
+    if (g && JSON.stringify(lookOf({ ...g.settings, ...presetValues(p, DEFAULT_SETTINGS), twilight: !!p.settings.twilight })) === cur) b.classList.add('on');
+    b.addEventListener('click', () => {
+      if (!state.selected) return;
+      Object.assign(state.selected.settings, presetValues(p, DEFAULT_SETTINGS), { twilight: !!p.settings.twilight });
+      syncControls();
+      changed();
+    });
+    if (p.user) {
+      const x = document.createElement('span');
+      x.className = 'x';
+      x.textContent = '×';
+      x.title = 'Delete style';
+      x.addEventListener('click', (e) => {
+        e.stopPropagation();
+        userPresets = userPresets.filter((o) => o.id !== p.id);
+        save('hdr.presets', userPresets);
+        if (defaultPresetId === p.id) { defaultPresetId = 'natural'; save('hdr.defaultPreset', defaultPresetId); }
+        renderPresets();
+      });
+      b.append(x);
+    }
+    list.append(b);
+  }
+  const sel = $('#defaultPreset');
+  sel.innerHTML = '';
+  for (const p of allPresets()) {
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = p.name;
+    sel.append(o);
+  }
+  sel.value = defaultPresetId;
+}
+$('#savePresetBtn').addEventListener('click', () => {
+  $('#savePresetForm').hidden = false;
+  $('#savePresetBtn').hidden = true;
+  $('#presetName').focus();
+});
+$('#savePresetForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('#presetName').value.trim();
+  if (!name || !state.selected) return;
+  const look = lookOf(state.selected.settings);
+  const settings = {};
+  for (const [k, v] of Object.entries(look)) if (v !== DEFAULT_SETTINGS[k]) settings[k] = v;
+  userPresets.push({ id: 'u' + Date.now(), name, settings, user: true });
+  save('hdr.presets', userPresets);
+  $('#presetName').value = '';
+  $('#savePresetForm').hidden = true;
+  $('#savePresetBtn').hidden = false;
+  renderPresets();
+  toast(`Saved style “${name}”. Pick it under “Style for new shots” to use it by default.`);
+});
+$('#defaultPreset').addEventListener('change', (e) => {
+  defaultPresetId = e.target.value;
+  save('hdr.defaultPreset', defaultPresetId);
 });
 
 // ---------- Compare interactions ----------

@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS = {
   straighten: true,
   sky: false,
   skyStyle: 'clouds',
+  twilight: false,
+  greenGrass: 0,
   exposure: 0,
   contrast: 0.1,
   highlights: -0.2,
@@ -66,7 +68,8 @@ export function analyze(img) {
   let mid = pct(0.5);
   const verticals = estimateVerticals(img);
   const sky = detectSkyMask(img);
-  return { wb, lo, hi, mid, ...verticals, sky };
+  const windows = detectWindows(img, sky);
+  return { wb, lo, hi, mid, ...verticals, sky, windows };
 }
 
 // ---------- Vertical line estimation ----------
@@ -464,10 +467,139 @@ export function sharpen(img, amount) {
   return img;
 }
 
+// ---------- Grass greening ----------
+
+// Pushes dull, yellowish or brownish greens toward a healthy lawn green.
+export function greenGrass(img, amount) {
+  if (amount <= 0) return img;
+  const { w, h, r, g, b } = img;
+  for (let y = 0; y < h; y++) {
+    const low = 0.35 + 0.65 * smooth(0.25, 0.6, y / h); // lawns sit low in the frame
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const R = r[i], G = g[i], B = b[i];
+      const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      if (mx - mn < 0.04 || G < B) continue;
+      // Hue in degrees.
+      let hue;
+      if (mx === R) hue = (60 * ((G - B) / (mx - mn)) + 360) % 360;
+      else hue = 60 * ((B - R) / (mx - mn)) + 120;
+      if (hue < 35 || hue > 150) continue;
+      const wgt = amount * low * smooth(35, 60, hue) * (1 - smooth(120, 150, hue));
+      if (wgt <= 0) continue;
+      const L = 0.299 * R + 0.587 * G + 0.114 * B;
+      // Target: lawn green at the same luminance, a little richer.
+      const tr = L * 0.62, tg = L * 1.28, tb = L * 0.55;
+      r[i] = clamp01(R + (tr - R) * wgt * 0.8);
+      g[i] = clamp01(G + (tg - G) * wgt * 0.8);
+      b[i] = clamp01(B + (tb - B) * wgt * 0.8);
+    }
+  }
+  return img;
+}
+
+// ---------- Virtual twilight ----------
+
+// Finds dark, rectangular, low-saturation blobs below the sky line (window
+// panes on a facade) so they can be lit in twilight mode.
+export function detectWindows(img, sky) {
+  if (!sky) return null;
+  const scale = Math.min(1, 480 / Math.max(img.w, img.h));
+  const sw = Math.max(8, Math.round(img.w * scale)), sh = Math.max(8, Math.round(img.h * scale));
+  const s = smallRGB(img, sw, sh);
+  const n = sw * sh;
+  const Ls = new Float32Array(n);
+  for (let i = 0; i < n; i++) Ls[i] = 0.299 * s.r[i] + 0.587 * s.g[i] + 0.114 * s.b[i];
+  // Panes are darker than the wall around them and fairly neutral.
+  const local = boxBlur(Ls, sw, sh, Math.max(4, Math.round(sw / 8)));
+  const dark = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const sat = Math.max(s.r[i], s.g[i], s.b[i]) - Math.min(s.r[i], s.g[i], s.b[i]);
+    dark[i] = Ls[i] < 0.42 && Ls[i] < local[i] * 0.72 && sat < 0.12 ? 1 : 0;
+  }
+  const label = new Int32Array(n).fill(-1);
+  const mask = new Float32Array(n);
+  let found = 0;
+  const stack = [];
+  for (let start = 0; start < n; start++) {
+    if (!dark[start] || label[start] >= 0) continue;
+    const pix = [];
+    label[start] = start;
+    stack.push(start);
+    let x0 = sw, x1 = 0, y0 = sh, y1 = 0;
+    while (stack.length) {
+      const i = stack.pop();
+      pix.push(i);
+      const x = i % sw, y = (i / sw) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      const nb = [x > 0 ? i - 1 : -1, x < sw - 1 ? i + 1 : -1, y > 0 ? i - sw : -1, y < sh - 1 ? i + sw : -1];
+      for (const j of nb) if (j >= 0 && dark[j] && label[j] < 0) { label[j] = start; stack.push(j); }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    const area = pix.length;
+    const fill = area / (bw * bh);
+    const touches = x0 === 0 || y0 === 0 || x1 === sw - 1 || y1 === sh - 1;
+    const aspect = bw / bh;
+    const okSize = area > n * 0.0008 && area < n * 0.04;
+    const belowSky = y0 / sh > sky.horizon * 0.85;
+    if (!touches && okSize && fill > 0.7 && aspect > 0.25 && aspect < 4 && belowSky) {
+      for (const i of pix) mask[i] = 1;
+      found++;
+    }
+  }
+  if (!found) return null;
+  return { w: sw, h: sh, data: mask, count: found };
+}
+
+export function twilight(img, auto) {
+  const { w, h } = img;
+  const n = w * h;
+  const out = createImage(w, h);
+  const sky = auto && auto.sky ? upsampleMask(auto.sky, w, h) : null;
+  const win = auto && auto.windows ? upsampleMask(auto.windows, w, h) : null;
+  const glow = win ? boxBlur(boxBlur(win, w, h, Math.max(2, Math.round(w / 120))), w, h, Math.max(2, Math.round(w / 120))) : null;
+  const exterior = !!sky;
+  for (let i = 0; i < n; i++) {
+    let R = img.r[i], G = img.g[i], B = img.b[i];
+    const L = 0.299 * R + 0.587 * G + 0.114 * B;
+    const skyA = sky ? sky[i] : 0;
+    if (exterior) {
+      // Dusk ambient: darker, cooler, less saturated on everything but the sky.
+      const k = 1 - skyA;
+      const dim = 0.52;
+      const tr = (L + (R - L) * 0.7) * dim * 0.92;
+      const tg = (L + (G - L) * 0.7) * dim * 0.97;
+      const tb = (L + (B - L) * 0.7) * dim * 1.18;
+      R += (tr - R) * k; G += (tg - G) * k; B += (tb - B) * k;
+      if (win) {
+        const a = win[i], gl = glow[i];
+        // Lit window panes with a warm interior falloff, plus a soft spill.
+        const pane = 0.55 + 0.45 * Math.min(1, gl * 1.6);
+        R += (1.0 * pane - R) * a; G += (0.74 * pane - G) * a; B += (0.4 * pane - B) * a;
+        const spill = gl * (1 - a) * 0.35;
+        R += spill * 1.0; G += spill * 0.7; B += spill * 0.35;
+      }
+    } else {
+      // Interior: warm the room, turn bright bluish window views into dusk.
+      const view = smooth(0.55, 0.8, L) * smooth(-0.02, 0.08, B - R);
+      R = R * 1.06 + 0.01; G = G * 1.0; B = B * 0.9;
+      const t = ((i / w) | 0) / h; // dusk gradient: deep blue overhead, warm glow lower down
+      const tr = 0.16 + 0.75 * t * t + L * 0.12, tg = 0.18 + 0.38 * t * t + L * 0.1, tb = 0.46 - 0.12 * t + L * 0.12;
+      R += (tr - R) * view; G += (tg - G) * view; B += (tb - B) * view;
+    }
+    out.r[i] = clamp01(R); out.g[i] = clamp01(G); out.b[i] = clamp01(B);
+  }
+  return out;
+}
+
 export function finish(img, settings, auto) {
   const s = { ...DEFAULT_SETTINGS, ...settings };
   let out = applyTone(img, s, auto);
-  if (s.sky && auto && auto.sky) out = replaceSky(out, auto.sky, s.skyStyle);
+  if (s.greenGrass > 0) out = greenGrass(out, s.greenGrass);
+  if (s.twilight) {
+    if (auto && auto.sky) out = replaceSky(out, auto.sky, 'dusk');
+    out = twilight(out, auto);
+  } else if (s.sky && auto && auto.sky) out = replaceSky(out, auto.sky, s.skyStyle);
   if (s.straighten && auto) out = correctVerticals(out, auto.rot, auto.keystone);
   out = sharpen(out, s.sharpen);
   return out;

@@ -70,27 +70,55 @@ async function fuse({ id, files, maxSize, align, windowPull, detail }) {
   postMessage(
     {
       type: 'fused', id, w: W, h: H, brackets: files.length,
-      auto: { rot: auto.rot, keystone: auto.keystone, hasSky: !!auto.sky, lines: auto.lines },
+      auto: { rot: auto.rot, keystone: auto.keystone, hasSky: !!auto.sky, windows: auto.windows ? auto.windows.count : 0, lines: auto.lines },
       before: { w: before.w, h: before.h, rgba: before.rgba },
     },
     [before.rgba.buffer],
   );
 }
 
-async function render({ id, settings, full, reqId }) {
+async function render({ id, settings, full, reqId, delivery }) {
   const shot = shots.get(id);
   if (!shot) throw new Error('Shot not processed yet');
   const src = full ? shot.full : shot.preview;
   const out = finish(fromRGBA(src.rgba, src.w, src.h), settings, shot.auto);
   const rgba = toRGBA(out);
   if (full) {
-    const oc = new OffscreenCanvas(src.w, src.h);
+    const d = delivery || {};
+    let oc = new OffscreenCanvas(src.w, src.h);
     oc.getContext('2d').putImageData(new ImageData(rgba, src.w, src.h), 0, 0);
-    const blob = await oc.convertToBlob({ type: 'image/jpeg', quality: settings.quality || 0.92 });
+    if (d.maxEdge && d.maxEdge < Math.max(src.w, src.h)) {
+      const sc = d.maxEdge / Math.max(src.w, src.h);
+      const small = new OffscreenCanvas(Math.round(src.w * sc), Math.round(src.h * sc));
+      const sctx = small.getContext('2d');
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(oc, 0, 0, small.width, small.height);
+      oc = small;
+    }
+    if (d.watermark) drawWatermark(oc, d.watermark, d.watermarkPos || 'br', d.watermarkOpacity ?? 0.7);
+    const blob = await oc.convertToBlob({ type: 'image/jpeg', quality: d.quality || 0.92 });
     postMessage({ type: 'exported', id, reqId, blob });
   } else {
     postMessage({ type: 'rendered', id, reqId, w: src.w, h: src.h, rgba }, [rgba.buffer]);
   }
+}
+
+function drawWatermark(canvas, text, pos, opacity) {
+  const ctx = canvas.getContext('2d');
+  const size = Math.max(12, Math.round(canvas.width * 0.022));
+  const pad = Math.round(size * 1.1);
+  ctx.font = `600 ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+  const tw = ctx.measureText(text).width;
+  let x = canvas.width - pad - tw, y = canvas.height - pad;
+  if (pos === 'bl') x = pad;
+  if (pos === 'c') { x = (canvas.width - tw) / 2; y = canvas.height / 2 + size / 3; }
+  ctx.globalAlpha = opacity;
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = size * 0.4;
+  ctx.fillStyle = '#fff';
+  ctx.fillText(text, x, y);
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
 }
 
 self.onmessage = async (e) => {

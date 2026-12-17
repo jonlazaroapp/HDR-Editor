@@ -103,11 +103,41 @@
       <div class="panel-empty" id="panelEmpty">Select a shot to edit it.</div>
       <div id="controls" hidden>
         <section>
+          <h3>Describe an edit</h3>
+          <form id="askForm" class="ask">
+            <input id="askInput" type="text" autocomplete="off" placeholder="e.g. a bit brighter, warmer, blue sky">
+            <button class="btn small primary" type="submit">Apply</button>
+          </form>
+          <div class="chips" id="askChips">
+            <button type="button">Brighter</button>
+            <button type="button">Warmer</button>
+            <button type="button">Blue sky</button>
+            <button type="button">Twilight</button>
+            <button type="button">Greener grass</button>
+            <button type="button">Show the window view</button>
+          </div>
+          <div class="ask-result" id="askResult" hidden></div>
+        </section>
+        <section>
+          <h3>Style</h3>
+          <div class="chips presets" id="presetList"></div>
+          <form id="savePresetForm" class="ask" hidden>
+            <input id="presetName" type="text" maxlength="40" placeholder="Name this look">
+            <button class="btn small primary" type="submit">Save</button>
+          </form>
+          <button id="savePresetBtn" class="btn ghost small" type="button">Save current look as a style</button>
+          <label class="inline row">
+            Style for new shots
+            <select id="defaultPreset"></select>
+          </label>
+        </section>
+        <section>
           <h3>Auto edits</h3>
           <label class="toggle"><input type="checkbox" data-key="autoWB"><span></span>White balance</label>
           <label class="toggle"><input type="checkbox" data-key="autoTone"><span></span>Auto tone</label>
           <label class="toggle"><input type="checkbox" data-key="straighten"><span></span>Straighten verticals <em id="vertInfo"></em></label>
           <label class="toggle"><input type="checkbox" data-key="sky"><span></span>Replace sky <em id="skyInfo"></em></label>
+          <label class="toggle"><input type="checkbox" data-key="twilight"><span></span>Virtual twilight <em id="twiInfo"></em></label>
           <div class="sky-styles" id="skyStyles">
             <button data-sky="clear" title="Clear blue"><i style="background:linear-gradient(#265cc2,#a8cff5)"></i>Clear</button>
             <button data-sky="clouds" title="Blue with clouds"><i style="background:radial-gradient(circle at 30% 60%,#fff 0 18%,transparent 19%),radial-gradient(circle at 65% 45%,#fff 0 16%,transparent 17%),linear-gradient(#2b66cc,#b3d4f5)"></i>Clouds</button>
@@ -138,10 +168,59 @@
           <button id="resetBtn" class="btn ghost small">Reset</button>
           <button id="applyAllBtn" class="btn ghost small">Apply to all shots</button>
           <button id="exportBtn" class="btn primary">Download JPEG</button>
+          <button id="deliveryBtn" class="btn ghost small" type="button">Delivery settings…</button>
         </section>
       </div>
     </aside>
   </main>
+
+  <dialog id="deliveryModal" class="modal">
+    <form method="dialog" id="deliveryForm">
+      <h2>Deliver to client</h2>
+      <p class="sub">Applies to every download. Settings are remembered on this device.</p>
+      <label class="field">File name prefix
+        <input id="dPrefix" type="text" maxlength="60" placeholder="e.g. 42-maple-ave (leave empty to keep shot names)">
+      </label>
+      <div class="grid2">
+        <label class="field">Size
+          <select id="dSize">
+            <option value="0">Full processed size</option>
+            <option value="2048">MLS · 2048 px long edge</option>
+            <option value="1600">1600 px long edge</option>
+            <option value="1280">Web · 1280 px long edge</option>
+          </select>
+        </label>
+        <label class="field">JPEG quality <output id="dQualityOut"></output>
+          <input id="dQuality" type="range" min="0.6" max="1" step="0.01">
+        </label>
+      </div>
+      <div class="grid2">
+        <label class="field">Watermark / branding
+          <input id="dWatermark" type="text" maxlength="80" placeholder="Optional, e.g. © Your Studio">
+        </label>
+        <label class="field">Position
+          <select id="dWatermarkPos">
+            <option value="br">Bottom right</option>
+            <option value="bl">Bottom left</option>
+            <option value="c">Centre</option>
+          </select>
+        </label>
+      </div>
+      <label class="toggle"><input type="checkbox" id="dGallery"><span></span>Include a client gallery page in the zip</label>
+      <div class="grid2" id="galleryFields">
+        <label class="field">Gallery title
+          <input id="dGalleryTitle" type="text" maxlength="80" placeholder="e.g. 42 Maple Avenue">
+        </label>
+        <label class="field">Photographer / studio
+          <input id="dGalleryBy" type="text" maxlength="80" placeholder="Optional">
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" value="cancel" type="submit">Close</button>
+        <button class="btn primary" id="dZipBtn" value="zip" type="submit">Download all (.zip)</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="dropOverlay" class="drop-overlay" hidden><div>Drop photos to add them</div></div>
   <div id="toast" class="toast" hidden></div>
